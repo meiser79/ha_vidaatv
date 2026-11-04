@@ -799,3 +799,68 @@ async def test_a_static_pairing_never_expires(
     await coordinator._async_update_data()
 
     mock_vidaa_tv.async_connect.assert_called()
+
+
+# --- firmware that never answers gettvstate ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "fake_sleep_state", "expected"),
+    [
+        (None, 1, True),  # the connect-time state push was missed
+        ({"statetype": "fake_sleep_0"}, 1, True),  # waking was never announced
+        ({"statetype": "fake_sleep_0"}, 0, False),  # genuinely in standby
+        (None, 0, False),
+    ],
+)
+async def test_tv_info_settles_an_unknown_or_stale_power_state(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+    state: dict | None,
+    fake_sleep_state: int,
+    expected: bool,
+) -> None:
+    """gettvinfo is answered in both power states; gettvstate may never be."""
+    mock_vidaa_tv.async_get_state = AsyncMock(return_value=state)
+    mock_vidaa_tv.async_get_tv_info = AsyncMock(
+        return_value={"fake_sleep": 1, "fake_sleep_state": fake_sleep_state}
+    )
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    data = await coordinator._async_update_data()
+
+    assert data["is_on"] is expected
+
+
+async def test_tv_info_is_ignored_without_fake_sleep_support(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """Without fake_sleep the field means nothing, so trust the state."""
+    mock_vidaa_tv.async_get_state = AsyncMock(return_value=None)
+    mock_vidaa_tv.async_get_tv_info = AsyncMock(
+        return_value={"fake_sleep": 0, "fake_sleep_state": 1}
+    )
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    data = await coordinator._async_update_data()
+
+    assert data["is_on"] is False
+
+
+async def test_a_tv_that_is_on_is_not_asked_for_tv_info(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """The cross-check costs a round-trip; only pay it when it can matter."""
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    await coordinator._async_update_data()
+
+    mock_vidaa_tv.async_get_tv_info.assert_not_called()

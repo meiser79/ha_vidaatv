@@ -267,6 +267,27 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client = getattr(self.tv, "_client", None)
         return getattr(client, "_last_connack_rc", None) in (4, 5)
 
+    async def _async_tv_info_says_awake(self) -> bool:
+        """Ask gettvinfo whether the TV is awake.
+
+        Some firmware never answers gettvstate: it pushes its state once on
+        connect and then only when the activity changes, and waking up from
+        standby does not always count. Missing that push left a TV that was
+        plainly on reported as off until an app was launched. gettvinfo is
+        answered promptly in both power states, and on TVs that support fake
+        sleep its fake_sleep_state reads 1 when awake and 0 in standby.
+        """
+        try:
+            info = await self.tv.async_get_tv_info(timeout=2)
+        except Exception as err:  # noqa: BLE001 - best effort
+            _LOGGER.debug("gettvinfo failed: %s", err)
+            return False
+        if not isinstance(info, dict) or str(info.get("fake_sleep")) != "1":
+            return False
+        awake = str(info.get("fake_sleep_state")) == "1"
+        _LOGGER.debug("gettvinfo fake_sleep_state=%s", info.get("fake_sleep_state"))
+        return awake
+
     @staticmethod
     def _powered_off_data() -> dict[str, Any]:
         """The reading for a TV that is off, as opposed to an update failure."""
@@ -363,6 +384,11 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # purpose: fake_sleep_1 is what the TV sends while WAKING, so a
             # prefix match would report it off just as it is switched on.
             is_on = bool(state) and state.get("statetype") != STATE_FAKE_SLEEP
+            if not is_on:
+                # No state, or a standby state that may be stale - see
+                # _async_tv_info_says_awake. Only asked while we think it is
+                # off, so a TV that is on pays nothing extra.
+                is_on = await self._async_tv_info_says_awake()
 
             # Get volume and mute status (only if TV is on)
             # Note: getvolume request may not work on all TVs, but volume is cached
