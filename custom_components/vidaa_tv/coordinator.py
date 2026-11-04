@@ -112,6 +112,9 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._connect_rejections = 0
         # monotonic() before which no token refresh is attempted.
         self._next_token_refresh = 0.0
+        # Set once gettvinfo has reported a power state, which makes silence
+        # from it meaningful. See _async_update_data.
+        self._tv_info_answers = False
         # Parsed device info (model, sw_version, name, ip, device_id) cached from
         # the TV's getdeviceinfo; entities build their DeviceInfo from this.
         self.device_data: dict[str, Any] = {}
@@ -305,6 +308,7 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         if not isinstance(info, dict) or str(info.get("fake_sleep")) != "1":
             return None
+        self._tv_info_answers = True
         _LOGGER.debug("gettvinfo fake_sleep_state=%s", info.get("fake_sleep_state"))
         return str(info.get("fake_sleep_state")) == "1"
 
@@ -413,6 +417,27 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.debug("No state reply; asking once more before reporting off")
                     state = await self.tv.async_get_state(timeout=3)
                     is_on = bool(state) and state.get("statetype") != STATE_FAKE_SLEEP
+            elif self._tv_info_answers:
+                # A TV pulled from the mains leaves its socket open, and
+                # firmware that never answers gettvstate hands back the cached
+                # state, so it read as on until the MQTT keepalive gave up -
+                # 30-40 s later. gettvinfo is answered in milliseconds by a TV
+                # that is there, so its silence means the TV has gone. Asked
+                # twice, so one lost QoS 0 reply cannot flash the TV off.
+                awake = await self._async_tv_info_power()
+                if awake is None:
+                    awake = await self._async_tv_info_power()
+                if awake is None:
+                    _LOGGER.debug("TV stopped answering gettvinfo; treating it as gone")
+                    # Drop the dead session so the next poll probes and
+                    # reconnects rather than trusting it.
+                    try:
+                        await self.tv.async_reset()
+                    except Exception as err:  # noqa: BLE001 - best effort
+                        _LOGGER.debug("Reset after a silent TV failed: %s", err)
+                    self.update_interval = self._off_interval
+                    return self._powered_off_data()
+                is_on = awake
             _LOGGER.debug("get_state took %.2fs, raw state: %s", time.monotonic() - state_start, state)
             self.update_interval = self._on_interval if is_on else self._off_interval
 

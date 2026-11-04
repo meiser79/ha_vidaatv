@@ -959,3 +959,59 @@ async def test_a_short_lived_token_is_not_refreshed_every_poll(
     ):
         await coordinator._async_update_data()
     assert mock_vidaa_tv.async_refresh_token.call_count == 2
+
+
+# --- pulled from the mains while on -----------------------------------------
+
+
+async def test_a_tv_that_stops_answering_tv_info_is_gone(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """Off at the plug while on: the cached state must not keep it on."""
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    coordinator._tv_info_answers = True
+    mock_vidaa_tv.async_get_tv_info = AsyncMock(return_value=None)
+
+    data = await coordinator._async_update_data()
+
+    assert data["is_on"] is False
+    assert mock_vidaa_tv.async_get_tv_info.call_count == 2
+    mock_vidaa_tv.async_reset.assert_called_once()
+    assert coordinator.update_interval == timedelta(seconds=OFF_SCAN_INTERVAL)
+
+
+async def test_one_lost_tv_info_reply_does_not_flap_the_tv_off(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """Replies are QoS 0; a single miss is not evidence the TV left."""
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    coordinator._tv_info_answers = True
+    mock_vidaa_tv.async_get_tv_info = AsyncMock(
+        side_effect=[None, {"fake_sleep": 1, "fake_sleep_state": 1}]
+    )
+
+    data = await coordinator._async_update_data()
+
+    assert data["is_on"] is True
+    mock_vidaa_tv.async_reset.assert_not_called()
+
+
+async def test_tv_info_silence_means_nothing_on_firmware_that_never_answered(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """Other firmware may not support gettvinfo at all; trust the state there."""
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+
+    data = await coordinator._async_update_data()
+
+    assert data["is_on"] is True
+    mock_vidaa_tv.async_get_tv_info.assert_not_called()
