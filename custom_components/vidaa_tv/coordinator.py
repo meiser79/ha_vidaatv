@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 from datetime import timedelta
@@ -26,6 +27,8 @@ from .const import (
     CONF_HW_MAC,
     CONF_MAC_ETHERNET,
     CONF_MAC_WIFI,
+    CONF_PORT,
+    DEFAULT_PORT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,6 +46,31 @@ def _ipv4_broadcast_subnet(host: str) -> str | None:
     except ValueError:
         pass
     return None
+
+
+async def async_tv_reachable(host: str, port: int, timeout: float = 2.0) -> bool:
+    """Whether anything accepts a TCP connection on the TV's MQTT port.
+
+    A TV that lost mains power (a smart plug, a power strip) is simply gone
+    from the network. Asking pyvidaa to connect to it is expensive: rebuilding
+    the client re-runs protocol detection, which retries two UPnP ports with a
+    5 s timeout each, and then the MQTT connect times out too. Paying that on
+    every poll kept the shared pyvidaa executor busy for most of each scan
+    interval and logged two warnings per poll. A plain TCP probe answers the
+    same question in a fraction of the time.
+    """
+    try:
+        _reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout
+        )
+    except (OSError, asyncio.TimeoutError):
+        return False
+    writer.close()
+    try:
+        await writer.wait_closed()
+    except OSError:
+        pass
+    return True
 
 
 class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -74,6 +102,9 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._device_info_misses = 0
         self._device_info_unsupported = False
         self._auth_failures = 0
+        # Consecutive reconnects the TV refused with CONNACK 4/5. See
+        # _MAX_CONNECT_REJECTIONS.
+        self._connect_rejections = 0
         # Parsed device info (model, sw_version, name, ip, device_id) cached from
         # the TV's getdeviceinfo; entities build their DeviceInfo from this.
         self.device_data: dict[str, Any] = {}
@@ -160,8 +191,18 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Consecutive empty getdeviceinfo replies before we stop asking.
     _MAX_DEVICE_INFO_MISSES = 3
 
-    # Refresh the access token when it has less than this until expiry.
-    _TOKEN_REFRESH_THRESHOLD = 24 * 60 * 60  # 1 day
+    # Refresh the access token when it has less than this until expiry. The
+    # token lasts 7 days, but a refresh can only happen while the TV is on - and
+    # a TV on a smart plug is on for a few hours a day at most. A one-day window
+    # was easy to miss entirely, leaving the expired-token reconnect path as the
+    # normal case rather than the fallback.
+    _TOKEN_REFRESH_THRESHOLD = 3 * 24 * 60 * 60  # 3 days
+
+    # Consecutive refused reconnects before asking the user to re-pair. Raising
+    # ConfigEntryAuthFailed stops polling until the entry is reloaded, so it
+    # must not fire on a blip: a TV fresh off a cold boot may refuse briefly.
+    # At the default scan interval this is about five minutes of refusals.
+    _MAX_CONNECT_REJECTIONS = 10
 
     async def _async_maybe_refresh_token(self) -> None:
         """Proactively refresh the access token while connected.
@@ -194,6 +235,38 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             _LOGGER.debug("Token refresh check failed: %s", err)
 
+    async def _async_check_pairing_expired(self) -> None:
+        """Ask for re-pairing once both saved tokens have lapsed.
+
+        pyvidaa does not report this: with both tokens expired it quietly
+        builds fresh, unpaired credentials, and the TV may well accept the MQTT
+        connection while ignoring every command. Only a new PIN fixes it.
+        """
+        try:
+            status = await self.tv.async_token_status()
+        except Exception as err:  # noqa: BLE001 - best effort
+            _LOGGER.debug("Token status check failed: %s", err)
+            return
+        if (
+            status.get("has_token")
+            and status.get("needs_reauth")
+            and not status.get("tokenless")
+        ):
+            raise ConfigEntryAuthFailed(
+                "The saved pairing with the TV has expired. Please re-pair."
+            )
+
+    def _connect_was_rejected(self) -> bool:
+        """Whether the last connect failed because the TV refused our login.
+
+        AsyncVidaaTV.async_connect returns a bare False for both "nothing
+        answered" and "the TV said no". Only the second needs the user, and
+        only the CONNACK code tells them apart; pyvidaa does not expose it, so
+        read it from the sync client.
+        """
+        client = getattr(self.tv, "_client", None)
+        return getattr(client, "_last_connack_rc", None) in (4, 5)
+
     @staticmethod
     def _powered_off_data() -> dict[str, Any]:
         """The reading for a TV that is off, as opposed to an update failure."""
@@ -217,6 +290,15 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             # Check connection
             if not self.tv.is_connected:
+                host = self.entry.data[CONF_HOST]
+                port = self.entry.data.get(CONF_PORT, DEFAULT_PORT)
+                if not await async_tv_reachable(host, port):
+                    # Off at the wall, or in standby with its broker down.
+                    _LOGGER.debug("TV is not reachable; reporting it as off")
+                    return self._powered_off_data()
+
+                await self._async_check_pairing_expired()
+
                 _LOGGER.debug("TV disconnected, rebuilding client and reconnecting")
                 # Rebuild the client so saved-token status is re-evaluated; an
                 # expired access token is then refreshed from the refresh token
@@ -227,6 +309,19 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     pass
                 # Try to connect with longer timeout for wake-up scenarios
                 connected = await self.tv.async_connect(timeout=5)
+                if not connected and self._connect_was_rejected():
+                    # The TV is up but refusing the saved credentials. Calling
+                    # that "off" hid a dropped pairing indefinitely.
+                    self._connect_rejections += 1
+                    if self._connect_rejections >= self._MAX_CONNECT_REJECTIONS:
+                        _LOGGER.warning(
+                            "TV keeps rejecting the saved credentials, "
+                            "triggering reauthentication"
+                        )
+                        raise ConfigEntryAuthFailed(
+                            "The TV rejected the saved credentials. Please re-pair."
+                        )
+                    raise UpdateFailed("The TV rejected the saved credentials")
                 if not connected:
                     # A TV in standby takes its MQTT broker down with it, so
                     # being unreachable is a power state, not a fetch failure.
@@ -236,6 +331,7 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.debug("TV is not reachable; reporting it as off")
                     return self._powered_off_data()
                 _LOGGER.debug("Reconnect took %.2fs", time.monotonic() - start)
+                self._connect_rejections = 0
                 # A reconnect can mean the TV rebooted (e.g. a firmware update),
                 # so re-fetch device info to pick up a new firmware version -
                 # including on a TV we had given up asking.

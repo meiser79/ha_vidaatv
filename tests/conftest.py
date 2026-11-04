@@ -51,6 +51,20 @@ def mock_hw_mac_probe() -> Generator[MagicMock, None, None]:
         yield mock_probe
 
 
+@pytest.fixture(autouse=True)
+def mock_tv_reachable() -> Generator[AsyncMock, None, None]:
+    """Report the TV's MQTT port as open unless a test says otherwise.
+
+    The coordinator probes the port before rebuilding the client, and the test
+    suite rightly blocks that as network access.
+    """
+    with patch(
+        "custom_components.vidaa_tv.coordinator.async_tv_reachable",
+        AsyncMock(return_value=True),
+    ) as mock_probe:
+        yield mock_probe
+
+
 def create_mock_config_entry(
     hass: HomeAssistant,
     data: dict | None = None,

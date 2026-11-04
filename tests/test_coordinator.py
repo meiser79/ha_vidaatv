@@ -249,12 +249,12 @@ async def test_coordinator_refreshes_token_near_expiry(
     hass: HomeAssistant,
     mock_vidaa_tv: MagicMock,
 ) -> None:
-    """An access token within a day of expiry is refreshed during update."""
+    """An access token within the refresh window is refreshed during update."""
     mock_vidaa_tv.async_token_status = AsyncMock(
         return_value={
             "has_token": True,
             "access_valid": True,
-            "access_expires_in": 3600,  # < 1 day
+            "access_expires_in": 3600,  # inside the refresh window
             "needs_refresh": False,
             "needs_reauth": False,
         }
@@ -688,3 +688,114 @@ async def test_device_info_ignores_a_non_dict_reply(
     coordinator = entry.runtime_data.coordinator
     assert coordinator.last_update_success is True
     assert coordinator.device_data == {}
+
+
+# --- a TV on a smart plug ---------------------------------------------------
+
+
+async def test_an_unpowered_tv_is_not_reconnected_to(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+    mock_tv_reachable: AsyncMock,
+) -> None:
+    """Rebuilding the client for a TV with no power cost ~30 s per poll."""
+    mock_vidaa_tv.is_connected = False
+    mock_tv_reachable.return_value = False
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    data = await coordinator._async_update_data()
+
+    assert data["is_on"] is False
+    mock_vidaa_tv.async_reset.assert_not_called()
+    mock_vidaa_tv.async_connect.assert_not_called()
+
+
+async def test_a_refused_login_is_not_reported_as_off(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """The TV answers but rejects us: that needs a re-pair, not a shrug."""
+    mock_vidaa_tv.is_connected = False
+    mock_vidaa_tv.async_connect = AsyncMock(return_value=False)
+    mock_vidaa_tv._client._last_connack_rc = 5
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    for _ in range(coordinator._MAX_CONNECT_REJECTIONS - 1):
+        with pytest.raises(UpdateFailed):
+            await coordinator._async_update_data()
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._async_update_data()
+
+
+async def test_a_refusal_streak_resets_after_a_reconnect(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """A TV that refused us while booting must not count toward a reauth."""
+    mock_vidaa_tv.is_connected = False
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    coordinator._connect_rejections = coordinator._MAX_CONNECT_REJECTIONS - 1
+    await coordinator._async_update_data()
+
+    assert coordinator._connect_rejections == 0
+
+
+async def test_an_unreachable_tv_does_not_count_as_refused(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """No CONNACK at all is the plain "off" case."""
+    mock_vidaa_tv.is_connected = False
+    mock_vidaa_tv.async_connect = AsyncMock(return_value=False)
+    mock_vidaa_tv._client._last_connack_rc = None
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    data = await coordinator._async_update_data()
+
+    assert data["is_on"] is False
+    assert coordinator._connect_rejections == 0
+
+
+async def test_an_expired_pairing_asks_for_reauth(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """With both tokens gone pyvidaa would silently connect unpaired."""
+    mock_vidaa_tv.is_connected = False
+    mock_vidaa_tv.async_token_status = AsyncMock(
+        return_value={"has_token": True, "needs_reauth": True}
+    )
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._async_update_data()
+    mock_vidaa_tv.async_connect.assert_not_called()
+
+
+async def test_a_static_pairing_never_expires(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """Tokenless firmware has nothing to expire, whatever the status says."""
+    mock_vidaa_tv.is_connected = False
+    mock_vidaa_tv.async_token_status = AsyncMock(
+        return_value={"has_token": True, "tokenless": True, "needs_reauth": True}
+    )
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+    await coordinator._async_update_data()
+
+    mock_vidaa_tv.async_connect.assert_called()
