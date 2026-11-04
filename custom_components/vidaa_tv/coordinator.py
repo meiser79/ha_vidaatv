@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -109,6 +110,8 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Consecutive reconnects the TV refused with CONNACK 4/5. See
         # _MAX_CONNECT_REJECTIONS.
         self._connect_rejections = 0
+        # monotonic() before which no token refresh is attempted.
+        self._next_token_refresh = 0.0
         # Parsed device info (model, sw_version, name, ip, device_id) cached from
         # the TV's getdeviceinfo; entities build their DeviceInfo from this.
         self.device_data: dict[str, Any] = {}
@@ -195,12 +198,19 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Consecutive empty getdeviceinfo replies before we stop asking.
     _MAX_DEVICE_INFO_MISSES = 3
 
-    # Refresh the access token when it has less than this until expiry. The
-    # token lasts 7 days, but a refresh can only happen while the TV is on - and
-    # a TV on a smart plug is on for a few hours a day at most. A one-day window
-    # was easy to miss entirely, leaving the expired-token reconnect path as the
-    # normal case rather than the fallback.
+    # Refresh the access token when it has less than this until expiry. A
+    # refresh can only happen while the TV is on - and a TV on a smart plug is
+    # on for a few hours a day at most - so the window has to be wide or it is
+    # missed entirely, leaving the expired-token reconnect path as the normal
+    # case rather than the fallback.
     _TOKEN_REFRESH_THRESHOLD = 3 * 24 * 60 * 60  # 3 days
+
+    # Token lifetime is the TV's choice: 7 days on some firmware, 2 on others.
+    # Where it is shorter than the threshold every token is "near expiry" the
+    # moment it is issued, and the threshold alone refreshed on every poll -
+    # every 5 s while the TV was off. Space attempts out instead.
+    _TOKEN_REFRESH_SPACING = 12 * 60 * 60  # after a successful refresh
+    _TOKEN_REFRESH_RETRY = 10 * 60  # after a failed one
 
     # Consecutive refused reconnects before asking the user to re-pair. Raising
     # ConfigEntryAuthFailed stops polling until the entry is reloaded, so it
@@ -211,11 +221,11 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_maybe_refresh_token(self) -> None:
         """Proactively refresh the access token while connected.
 
-        The access token lasts ~7 days; refreshing before it expires keeps a
-        continuously-loaded integration authenticated without an HA restart or
-        reload. A successful refresh persists a new token, so the expiry check
-        stops firing afterwards.
+        Refreshing before the access token expires keeps a continuously
+        loaded integration authenticated without an HA restart or reload.
         """
+        if time.monotonic() < self._next_token_refresh:
+            return
         try:
             status = await self.tv.async_token_status()
             if not status.get("has_token") or status.get("needs_reauth"):
@@ -234,8 +244,15 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Access token near expiry (%ss left), refreshing",
                     status.get("access_expires_in", 0),
                 )
-                if not await self.tv.async_refresh_token():
+                if await self.tv.async_refresh_token():
+                    self._next_token_refresh = (
+                        time.monotonic() + self._TOKEN_REFRESH_SPACING
+                    )
+                else:
                     _LOGGER.debug("Proactive token refresh failed")
+                    self._next_token_refresh = (
+                        time.monotonic() + self._TOKEN_REFRESH_RETRY
+                    )
         except Exception as err:
             _LOGGER.debug("Token refresh check failed: %s", err)
 

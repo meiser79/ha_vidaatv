@@ -921,3 +921,41 @@ async def test_tv_info_spares_the_state_retry(
     await coordinator._async_update_data()
 
     assert mock_vidaa_tv.async_get_state.call_count == 1
+
+
+# --- short-lived tokens -----------------------------------------------------
+
+
+@pytest.mark.parametrize(("refreshed", "retry_after"), [(True, 12 * 3600), (False, 600)])
+async def test_a_short_lived_token_is_not_refreshed_every_poll(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+    refreshed: bool,
+    retry_after: int,
+) -> None:
+    """A TV issuing 2-day tokens is always inside the 3-day window."""
+    mock_vidaa_tv.async_token_status = AsyncMock(
+        return_value={
+            "has_token": True,
+            "access_valid": True,
+            "access_expires_in": 2 * 24 * 3600,
+            "needs_refresh": False,
+            "needs_reauth": False,
+        }
+    )
+    mock_vidaa_tv.async_refresh_token = AsyncMock(return_value=refreshed)
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+
+    with patch("custom_components.vidaa_tv.coordinator.time.monotonic", return_value=1000.0):
+        await coordinator._async_update_data()
+        await coordinator._async_update_data()
+    assert mock_vidaa_tv.async_refresh_token.call_count == 1
+
+    with patch(
+        "custom_components.vidaa_tv.coordinator.time.monotonic",
+        return_value=1000.0 + retry_after + 1,
+    ):
+        await coordinator._async_update_data()
+    assert mock_vidaa_tv.async_refresh_token.call_count == 2
