@@ -62,6 +62,10 @@ TIMEOUT_PIN_DIALOG: Final = 8
 
 # Scan interval for polling
 SCAN_INTERVAL: Final = 30
+# Poll interval while the TV is off, so switching it on shows up within seconds
+# rather than a full scan interval. Cheap: an unpowered TV costs one TCP probe,
+# one in standby a gettvinfo round-trip.
+OFF_SCAN_INTERVAL: Final = 5
 
 # Services
 SERVICE_SEND_KEY: Final = "send_key"

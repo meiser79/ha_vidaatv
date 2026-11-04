@@ -18,6 +18,7 @@ from custom_components.vidaa_tv.const import (
     CONF_MAC_ETHERNET,
     CONF_MAC_WIFI,
     DOMAIN,
+    OFF_SCAN_INTERVAL,
     SCAN_INTERVAL,
 )
 
@@ -864,3 +865,59 @@ async def test_a_tv_that_is_on_is_not_asked_for_tv_info(
     await coordinator._async_update_data()
 
     mock_vidaa_tv.async_get_tv_info.assert_not_called()
+
+
+# --- noticing a switch-on quickly -------------------------------------------
+
+
+async def test_an_off_tv_is_polled_faster(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """A 30 s interval made switching the TV on take half a minute to show."""
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+
+    mock_vidaa_tv.async_get_state = AsyncMock(return_value={"statetype": "fake_sleep_0"})
+    await coordinator._async_update_data()
+    assert coordinator.update_interval == timedelta(seconds=OFF_SCAN_INTERVAL)
+
+    mock_vidaa_tv.async_get_state = AsyncMock(return_value=MOCK_TV_STATE)
+    await coordinator._async_update_data()
+    assert coordinator.update_interval == timedelta(seconds=SCAN_INTERVAL)
+
+
+async def test_an_unpowered_tv_is_polled_faster(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+    mock_tv_reachable: AsyncMock,
+) -> None:
+    """Off at the plug is still off: catch it coming back promptly."""
+    mock_vidaa_tv.is_connected = False
+    mock_tv_reachable.return_value = False
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+
+    await coordinator._async_update_data()
+
+    assert coordinator.update_interval == timedelta(seconds=OFF_SCAN_INTERVAL)
+
+
+async def test_tv_info_spares_the_state_retry(
+    hass: HomeAssistant,
+    mock_vidaa_tv: MagicMock,
+) -> None:
+    """A TV that never answers gettvstate cost a second 3 s wait per poll."""
+    mock_vidaa_tv.async_get_state = AsyncMock(return_value=None)
+    mock_vidaa_tv.async_get_tv_info = AsyncMock(
+        return_value={"fake_sleep": 1, "fake_sleep_state": 1}
+    )
+    entry = create_mock_config_entry(hass)
+    entry.add_to_hass(hass)
+    coordinator = VidaaTVDataUpdateCoordinator(hass, mock_vidaa_tv, entry)
+
+    await coordinator._async_update_data()
+
+    assert mock_vidaa_tv.async_get_state.call_count == 1

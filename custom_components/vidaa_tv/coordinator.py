@@ -19,6 +19,7 @@ from pyvidaa.wol import wake_tv
 from .const import (
     ACTIVITY_HOME,
     DOMAIN,
+    OFF_SCAN_INTERVAL,
     SCAN_INTERVAL,
     STATE_FAKE_SLEEP,
     STATE_REMOTE_LAUNCHER,
@@ -92,6 +93,9 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=f"{DOMAIN}_{entry.entry_id}",
             update_interval=timedelta(seconds=scan_interval),
         )
+        self._on_interval = timedelta(seconds=scan_interval)
+        # Never slower than the configured interval.
+        self._off_interval = timedelta(seconds=min(scan_interval, OFF_SCAN_INTERVAL))
         self.tv = tv
         self.entry = entry
         self._available = True
@@ -267,8 +271,8 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client = getattr(self.tv, "_client", None)
         return getattr(client, "_last_connack_rc", None) in (4, 5)
 
-    async def _async_tv_info_says_awake(self) -> bool:
-        """Ask gettvinfo whether the TV is awake.
+    async def _async_tv_info_power(self) -> bool | None:
+        """Ask gettvinfo whether the TV is awake; None if it cannot say.
 
         Some firmware never answers gettvstate: it pushes its state once on
         connect and then only when the activity changes, and waking up from
@@ -281,12 +285,11 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             info = await self.tv.async_get_tv_info(timeout=2)
         except Exception as err:  # noqa: BLE001 - best effort
             _LOGGER.debug("gettvinfo failed: %s", err)
-            return False
+            return None
         if not isinstance(info, dict) or str(info.get("fake_sleep")) != "1":
-            return False
-        awake = str(info.get("fake_sleep_state")) == "1"
+            return None
         _LOGGER.debug("gettvinfo fake_sleep_state=%s", info.get("fake_sleep_state"))
-        return awake
+        return str(info.get("fake_sleep_state")) == "1"
 
     @staticmethod
     def _powered_off_data() -> dict[str, Any]:
@@ -316,6 +319,7 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if not await async_tv_reachable(host, port):
                     # Off at the wall, or in standby with its broker down.
                     _LOGGER.debug("TV is not reachable; reporting it as off")
+                    self.update_interval = self._off_interval
                     return self._powered_off_data()
 
                 await self._async_check_pairing_expired()
@@ -350,6 +354,7 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # power-off and dropped the remote entity to unavailable
                     # for as long as the TV stayed off.
                     _LOGGER.debug("TV is not reachable; reporting it as off")
+                    self.update_interval = self._off_interval
                     return self._powered_off_data()
                 _LOGGER.debug("Reconnect took %.2fs", time.monotonic() - start)
                 self._connect_rejections = 0
@@ -371,14 +376,6 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Get current state
             state_start = time.monotonic()
             state = await self.tv.async_get_state(timeout=3)
-            if state is None:
-                # State replies are QoS 0, so a single lost message would
-                # otherwise flash the TV "off" and straight back on. Ask once
-                # more before believing it: a genuinely sleeping TV stays quiet,
-                # and this costs nothing while it is awake.
-                _LOGGER.debug("No state reply; asking once more before reporting off")
-                state = await self.tv.async_get_state(timeout=3)
-            _LOGGER.debug("get_state took %.2fs, raw state: %s", time.monotonic() - state_start, state)
 
             # Determine power state. STATE_FAKE_SLEEP is matched exactly on
             # purpose: fake_sleep_1 is what the TV sends while WAKING, so a
@@ -386,9 +383,21 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             is_on = bool(state) and state.get("statetype") != STATE_FAKE_SLEEP
             if not is_on:
                 # No state, or a standby state that may be stale - see
-                # _async_tv_info_says_awake. Only asked while we think it is
-                # off, so a TV that is on pays nothing extra.
-                is_on = await self._async_tv_info_says_awake()
+                # _async_tv_info_power. Only asked while we think it is off,
+                # so a TV that is on pays nothing extra.
+                awake = await self._async_tv_info_power()
+                if awake is not None:
+                    is_on = awake
+                elif state is None:
+                    # State replies are QoS 0, so a single lost message would
+                    # otherwise flash the TV "off" and straight back on. Ask
+                    # once more before believing it: a genuinely sleeping TV
+                    # stays quiet, and this costs nothing while it is awake.
+                    _LOGGER.debug("No state reply; asking once more before reporting off")
+                    state = await self.tv.async_get_state(timeout=3)
+                    is_on = bool(state) and state.get("statetype") != STATE_FAKE_SLEEP
+            _LOGGER.debug("get_state took %.2fs, raw state: %s", time.monotonic() - state_start, state)
+            self.update_interval = self._on_interval if is_on else self._off_interval
 
             # Get volume and mute status (only if TV is on)
             # Note: getvolume request may not work on all TVs, but volume is cached
