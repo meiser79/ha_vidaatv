@@ -9,7 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A TV on a smart plug, or switched off at the wall, stayed unavailable or
+  needed a reload once power came back.** With no power the TV's MQTT port is
+  closed, but every poll still paid for protocol detection and a connect
+  timeout. The port is now probed first, so an unpowered TV is reported off at
+  once and picked up again as soon as it answers.
+- **A TV that was plainly on could read as off until an app was launched.**
+  Some firmware (seen on a 55A53FEVS, V0000.09.09F) never answers `gettvstate`:
+  it pushes its state once on connect and afterwards only when the activity
+  changes, so a missed push or an unannounced wake left the state stuck at
+  off. An "off" or empty reading is now cross-checked with `gettvinfo`, which
+  these sets answer within milliseconds in both power states.
+- **A TV pulled from the mains while on kept reading as on for about 40 s**,
+  until the MQTT keepalive gave up: the TV left no time to close its
+  connection, and firmware that never answers `gettvstate` hands back the last
+  known state. A TV that answers `gettvinfo` is now asked on every poll while
+  on, and two unanswered requests report it off and drop the dead session.
+- **A rejected or fully expired pairing is reported as needing reauthentication
+  rather than as the TV being off.** Repeated connection refusals, and a pairing
+  whose access and refresh tokens have both lapsed, now start the re-pair flow
+  instead of leaving the TV silently "off".
+- **The access token is renewed even on a TV that is rarely powered.** A
+  refresh can only happen while the TV is on, so it now starts three days
+  before expiry rather than at the last moment. Firmware that issues 2-day
+  tokens no longer refreshes on every poll: after a refresh the next attempt
+  waits 12 h (10 min after a failed one).
+
 ### Changed
+
+- **Switching the TV on shows up within seconds.** While the TV is off or
+  unreachable it is polled every 5 s instead of every 30 s; an unpowered TV
+  costs one TCP probe per poll, one in standby a `gettvinfo` round trip. The
+  `gettvstate` retry is skipped when `gettvinfo` already tells the power state,
+  saving two 3 s waits on firmware that never answers it.
 
 - **Requires Home Assistant 2026.8.0 or newer** (was 2023.1.0). The device
   lookup now uses `async_get_device_by_identifier`, added in 2026.8, instead of
