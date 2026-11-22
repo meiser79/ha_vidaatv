@@ -331,7 +331,9 @@ async def test_device_page_shows_both_interface_macs(
         await hass.async_block_till_done()
 
     registry = dr.async_get(hass)
-    device = registry.async_get_device(identifiers={(DOMAIN, "001122334455")})
+    device = registry.async_get_device_by_identifier(
+        (DOMAIN, "001122334455"), entry.entry_id
+    )
     assert device is not None
 
     macs = {value for kind, value in device.connections if kind == dr.CONNECTION_NETWORK_MAC}

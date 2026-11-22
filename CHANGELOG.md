@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Requires Home Assistant 2026.8.0 or newer** (was 2023.1.0). The device
+  lookup now uses `async_get_device_by_identifier`, added in 2026.8, instead of
+  `async_get_device`, which logs a deprecation warning and stops working in
+  2027.8.
+
 ## [2.3.1] - 2026-08-10
 
 Requires `pyvidaa` 2.3.0, unchanged from 2.3.0.

@@ -185,8 +185,8 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # applies device_data via DeviceInfo.
         device_registry = dr.async_get(self.hass)
         identifier = self.entry.data.get(CONF_DEVICE_ID) or self.entry.entry_id
-        device_entry = device_registry.async_get_device(
-            identifiers={(DOMAIN, identifier)}
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, identifier), self.entry.entry_id
         )
         if device_entry:
             updates = {}
