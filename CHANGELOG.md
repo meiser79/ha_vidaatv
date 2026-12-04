@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lookup now uses `async_get_device_by_identifier`, added in 2026.8, instead of
   `async_get_device`, which logs a deprecation warning and stops working in
   2027.8.
+- The device info for the media player and remote is built in one go instead
+  of having the MAC addresses and web address added afterwards. Since
+  Home Assistant 2026.11 that logged a deprecation warning, and it stops
+  working in 2027.12.
 
 ## [2.3.1] - 2026-08-10
 

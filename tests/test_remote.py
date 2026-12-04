@@ -108,11 +108,11 @@ def test_device_info_prefers_live_device_data() -> None:
     }
 
     info = remote.device_info
-    assert info["model"] == "32A35HUV_0002"
-    assert info["sw_version"] == "V0000.09.01O"
-    assert info["name"] == "Bodhi's TV"
-    assert info["configuration_url"] == "http://10.0.0.162"
-    assert (CONNECTION_NETWORK_MAC, "00:11:22:33:44:55") in info["connections"]
+    assert info.model == "32A35HUV_0002"
+    assert info.sw_version == "V0000.09.01O"
+    assert info.name == "Bodhi's TV"
+    assert info.configuration_url == "http://10.0.0.162"
+    assert (CONNECTION_NETWORK_MAC, "00:11:22:33:44:55") in info.connections
 
 
 def test_device_info_falls_back_to_entry_data() -> None:
@@ -127,7 +127,9 @@ def test_device_info_falls_back_to_entry_data() -> None:
     }
 
     info = remote.device_info
-    assert info["model"] == "EntryModel"
-    assert info["sw_version"] == "EntrySW"
-    assert info["name"] == "Configured Name"
-    assert "configuration_url" not in info
+    assert info.model == "EntryModel"
+    assert info.sw_version == "EntrySW"
+    assert info.name == "Configured Name"
+    # Left unset. Not compared with the sentinel itself: HA renamed it
+    # (UNDEFINED -> Undefined) after 2026.11.
+    assert not isinstance(info.configuration_url, str)

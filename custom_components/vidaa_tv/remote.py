@@ -109,20 +109,23 @@ class VidaaTVRemote(CoordinatorEntity[VidaaTVDataUpdateCoordinator], RemoteEntit
         mac_src = data.get("device_id") or self._entry.data.get(CONF_DEVICE_ID)
         mac = self._format_mac(mac_src) if mac_src else None
 
-        info = DeviceInfo(
+        # Collected first and passed in one go: since HA 2026.11 DeviceInfo is
+        # a dataclass, and setting keys on it afterwards is deprecated.
+        extra: dict[str, Any] = {}
+
+        if mac:
+            extra["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
+        if data.get("ip"):
+            extra["configuration_url"] = f"http://{data['ip']}"
+
+        return DeviceInfo(
             identifiers={(DOMAIN, device_id)},
             name=data.get("name") or self._entry.data.get(CONF_NAME, DEFAULT_NAME),
             manufacturer="Hisense",
             model=data.get("model") or self._entry.data.get(CONF_MODEL),
             sw_version=data.get("sw_version") or self._entry.data.get(CONF_SW_VERSION),
+            **extra,
         )
-
-        if mac:
-            info["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
-        if data.get("ip"):
-            info["configuration_url"] = f"http://{data['ip']}"
-
-        return info
 
     def _format_mac(self, device_id: str) -> str | None:
         """Format device_id as MAC address."""
