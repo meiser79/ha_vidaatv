@@ -1,0 +1,149 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vidaa TV",
+        "description": "Gib die IP-Adresse deines Vidaa-Fernsehers ein.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        }
+      },
+      "certs": {
+        "title": "SSL-Zertifikate",
+        "description": "Die meisten Fernseher benötigen Client-Zertifikate für die mTLS-Authentifizierung. Lege die Zertifikatsdateien in `{cert_dir}/` ab oder gib unten eigene Pfade an.\n\nBenötigte Dateien: `{cert_file}` und `{key_file}`\n\nÄltere Fernseher bieten einen unverschlüsselten MQTT-Broker an und lehnen TLS ab - schalte dafür „SSL/TLS verwenden“ aus, dann werden keine Zertifikate benötigt.",
+        "data": {
+          "use_ssl": "SSL/TLS verwenden",
+          "certfile": "Pfad zur Zertifikatsdatei",
+          "keyfile": "Pfad zur Schlüsseldatei",
+          "auth_mode": "Authentifizierungsmodus"
+        },
+        "data_description": {
+          "use_ssl": "Für die übliche verschlüsselte Verbindung eingeschaltet lassen. Nur ausschalten, wenn die Einrichtung keine Verbindung herstellt und dein Fernseher mit älterer Firmware unverschlüsseltes MQTT spricht - dann werden die Zertifikatspfade unten ignoriert und automatisch die statische Anmeldung verwendet.",
+          "auth_mode": "Wie die Zugangsdaten erzeugt werden. „Automatisch“ erkennt die Protokollversion deines Fernsehers und weicht aus, wenn der Fernseher sie ablehnt. Wähle „Statisch“, wenn dein Fernseher ältere Firmware hat und die Einrichtung mit einem Fehler „nicht autorisiert“ scheitert; „Dynamisch“ erzwingt das neuere Verfahren."
+        }
+      },
+      "confirm": {
+        "title": "Vidaa TV bestätigen",
+        "description": "Möchtest du {name} ({host}) einrichten?"
+      },
+      "pair": {
+        "title": "Mit dem Fernseher koppeln",
+        "description": "Auf deinem Fernseher ({name} unter {host}) sollte eine PIN erscheinen. Gib die PIN unten ein.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Vidaa TV erneut authentifizieren",
+        "description": "Der Fernseher unter {host} muss erneut authentifiziert werden. Auf dem Fernseher wird eine neue PIN angezeigt."
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung zum Fernseher fehlgeschlagen. Stelle sicher, dass der Fernseher eingeschaltet und erreichbar ist.",
+      "certs_not_found": "Zertifikatsdateien nicht gefunden. Bitte prüfe die Pfade und ob die Dateien vorhanden sind.",
+      "invalid_pin": "Ungültige PIN. Bitte prüfe die PIN auf deinem Fernseher und versuche es erneut.",
+      "no_auth_response": "Der Fernseher hat nicht auf die PIN reagiert - sie ist möglicherweise abgelaufen. Stelle sicher, dass die PIN noch auf dem Fernseher angezeigt wird (starte den Fernseher sonst neu), und versuche es dann erneut.",
+      "pairing_failed": "Kopplung fehlgeschlagen. Bitte versuche es erneut.",
+      "unknown": "Ein unerwarteter Fehler ist aufgetreten."
+    },
+    "abort": {
+      "already_configured": "Dieser Fernseher ist bereits eingerichtet.",
+      "cannot_connect": "Keine Verbindung zum Fernseher möglich.",
+      "no_host": "Die Adresse des Fernsehers konnte nicht ermittelt werden.",
+      "tv_not_responding": "Der Fernseher antwortet nicht. Stelle sicher, dass er eingeschaltet und mit dem Netzwerk verbunden ist.",
+      "not_vidaa_tv": "Das Gerät ist kein Hisense-/Vidaa-Fernseher.",
+      "reauth_successful": "Erneute Authentifizierung erfolgreich."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vidaa-TV-Optionen",
+        "description": "Optionen für deinen Vidaa-Fernseher.\n\n**Von diesem Fernseher gemeldete MAC-Adressen**  \n{known_macs}",
+        "data": {
+          "scan_interval": "Abfrageintervall",
+          "wol_mac": "Wake-on-LAN-MAC-Adresse",
+          "auth_mode": "Authentifizierungsmodus"
+        },
+        "data_description": {
+          "scan_interval": "Wie oft der Zustand des Fernsehers abgefragt wird (in Sekunden).",
+          "wol_mac": "MAC-Adresse, an die beim Einschalten das Wake-on-LAN-Paket gesendet wird. Leer lassen für die Standardadresse. Ein Magic Packet erreicht nur die Schnittstelle, über die der Fernseher tatsächlich verbunden ist - wenn das Einschalten nicht klappt, probiere die andere oben aufgeführte Adresse. Außerdem muss Wake-on-LAN in den Netzwerkeinstellungen des Fernsehers aktiviert sein.",
+          "auth_mode": "Wie die Zugangsdaten erzeugt werden. „Automatisch“ erkennt die Protokollversion deines Fernsehers und weicht aus, wenn der Fernseher sie ablehnt. Wähle „Statisch“, wenn dein Fernseher ältere Firmware hat und die Einrichtung mit einem Fehler „nicht autorisiert“ scheitert; „Dynamisch“ erzwingt das neuere Verfahren."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "no_tvs_configured": {
+      "message": "Es sind keine Vidaa-Fernseher eingerichtet."
+    },
+    "command_failed": {
+      "message": "Befehl konnte nicht an den Fernseher gesendet werden: {error}"
+    },
+    "cannot_connect": {
+      "message": "Keine Verbindung zu {host} möglich. Stelle sicher, dass der Fernseher eingeschaltet und erreichbar ist."
+    },
+    "authentication_failed": {
+      "message": "Authentifizierung fehlgeschlagen. Bitte koppele den Fernseher erneut."
+    }
+  },
+  "issues": {
+    "certificate_missing": {
+      "title": "SSL-Zertifikate fehlen",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "SSL-Zertifikate hinzufügen",
+            "description": "Die Vidaa-TV-Integration benötigt SSL-Zertifikate zur Authentifizierung.\n\nBitte lege folgende Dateien in `{cert_dir}/` ab:\n- `{cert_file}`\n- `{key_file}`\n\nSie lassen sich aus der Vidaa-APK extrahieren. Klicke auf „Senden“, nachdem du die Dateien hinzugefügt hast."
+          }
+        },
+        "abort": {
+          "certificates_still_missing": "Die Zertifikate fehlen weiterhin. Bitte füge die benötigten Dateien hinzu."
+        }
+      }
+    },
+    "connection_failed": {
+      "title": "Verbindung zum Fernseher fehlgeschlagen",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Erneut mit dem Fernseher verbinden",
+            "description": "Die Verbindung zu deinem Vidaa-Fernseher unter {host} ist fehlgeschlagen.\n\nBitte stelle sicher, dass:\n1. der Fernseher eingeschaltet ist\n2. der Fernseher mit dem Netzwerk verbunden ist\n3. keine Firewall Port 36669 blockiert\n\nKlicke auf „Senden“, um dies zu bestätigen und es erneut zu versuchen."
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "send_key": {
+      "name": "Taste senden",
+      "description": "Sendet einen Tastendruck der Fernbedienung an den Fernseher.",
+      "fields": {
+        "key": {
+          "name": "Taste",
+          "description": "Die zu sendende Taste (z. B. KEY_POWER, KEY_UP, KEY_OK)"
+        }
+      }
+    },
+    "launch_app": {
+      "name": "App starten",
+      "description": "Startet eine App auf dem Fernseher.",
+      "fields": {
+        "app": {
+          "name": "App",
+          "description": "Die zu startende App (z. B. netflix, youtube, amazon)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auth_mode": {
+      "options": {
+        "auto": "Automatisch (empfohlen)",
+        "dynamic": "Dynamisch (neuere Firmware)",
+        "static": "Statisch (ältere Firmware)"
+      }
+    }
+  }
+}

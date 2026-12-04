@@ -54,6 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Home Assistant 2026.11 that logged a deprecation warning, and it stops
   working in 2027.12.
 
+### Added
+
+- German translation.
+
 ## [2.3.1] - 2026-08-10
 
 Requires `pyvidaa` 2.3.0, unchanged from 2.3.0.
